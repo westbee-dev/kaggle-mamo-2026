@@ -3,4 +3,7 @@ venv/
 etc
 */.ipynb_checkpoints/*
 .mypy_cache/
+.pytest_cache/
+__pycache__/
+*.py[cod]
 kaggle-project-intro.pdf
