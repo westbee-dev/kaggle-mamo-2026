@@ -38,7 +38,7 @@ cd kaggle-mamo-2026
 ```
 
 ### 2. Данные
-Поместите внутрь наборы данных с соревнования: `train.csv`, `test.csv` и `sample_submission.csv`:
+Поместите внутрь репозитория папку data с наборами данных: `train.csv`, `test.csv` и `sample_submission.csv`:
 ```text
 kaggle-mamo-2026/
 └── data/
