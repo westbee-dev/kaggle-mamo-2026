@@ -32,7 +32,6 @@ if errorlevel 1 (
 )
 
 echo Installing dependencies from requirements.txt...
-"venv\Scripts\python.exe" -m pip install --upgrade pip
 "venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 (
     echo [ERROR] Failed to install dependencies.
