@@ -16,19 +16,14 @@ from sklearn.multioutput import MultiOutputRegressor
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OrdinalEncoder, StandardScaler
 
-from evaluate_sku import (
-    _get_month_columns,
-    compute_mase_per_sku,
-    compute_wape,
-    split_history,
-)
+from evaluate_sku import _get_month_columns
 
 
 # Пути и ключевые параметры эксперимента
 DATA_DIR = Path(__file__).resolve().parent / "data"
 OUTPUT_PATH = Path(__file__).resolve().parent / "submission.csv"
 TARGET_MONTHS = ["2021-12", "2022-01", "2022-02"]
-CUTOFFS = ["2020-11", "2021-02", "2021-05", "2021-08"]
+BEST_W = 0.55
 
 # 16 признаков для ветки градиентного бустинга (feature_cols_v2 из 03_boosting_models.ipynb)
 FEATURE_COLS_BOOST = [
@@ -235,147 +230,12 @@ def predict_boosting(history: pd.DataFrame, target_months: list[str]) -> pd.Data
     return preds_melted[["id", "pred_boost"]]
 
 
-# === 3. Валидация по 4 сезонам, подбор веса w и проверка устойчивости (LOCO) ===
-
-
-def run_cv_and_loco(train: pd.DataFrame) -> float:
-    """Повторяет шаги 2–4 из 05_ensembles.ipynb: OOF на 4 отсечках, перебор веса w и LOCO-проверка."""
-    all_months = _get_month_columns(train)
-    oof_data = {}
-    solo_rows = []
-
-    # Шаг 2: собираем честные проверочные прогнозы (OOF) на 4 сезонных отсечках
-    for cutoff in CUTOFFS:
-        history, actuals = split_history(train, cutoff=cutoff)
-        cutoff_pos = all_months.index(cutoff)
-        target_months = all_months[cutoff_pos + 1 : cutoff_pos + 4]
-        period_label = f"{target_months[0]} — {target_months[-1]}"
-
-        p_lin = predict_linear(history, target_months)
-        p_bst = predict_boosting(history, target_months)
-
-        # Объединяем прогнозы двух моделей строго по id
-        df = actuals.merge(p_lin, on="id").merge(p_bst, on="id")
-        oof_data[cutoff] = (history, df, period_label)
-
-        wape_lin = compute_wape(df["actual"].to_numpy(), df["pred_linear"].to_numpy())
-        wape_bst = compute_wape(df["actual"].to_numpy(), df["pred_boost"].to_numpy())
-
-        err_lin = df["pred_linear"] - df["actual"]
-        err_bst = df["pred_boost"] - df["actual"]
-        err_corr = float(np.corrcoef(err_lin, err_bst)[0, 1])
-
-        solo_rows.append({
-            "Отсечка": cutoff,
-            "Период": period_label,
-            "WAPE Huber": round(wape_lin, 4),
-            "WAPE Boosting": round(wape_bst, 4),
-            "Корреляция ошибок": round(err_corr, 4),
-        })
-
-    solo_df = pd.DataFrame(solo_rows)
-    print("\n--- Шаг 2. OOF-проверка одиночных моделей по 4 отсечкам ---")
-    print(solo_df.to_string(index=False))
-    print(f"Средний WAPE HuberRegressor: {solo_df['WAPE Huber'].mean():.4f}")
-    print(f"Средний WAPE Boosting:       {solo_df['WAPE Boosting'].mean():.4f}")
-
-    # Шаг 3: перебор веса w от 0.00 до 1.00 с шагом 0.05
-    weights_grid = np.round(np.linspace(0.0, 1.0, 21), 2)
-    grid_rows = []
-    for w in weights_grid:
-        wapes_w, mases_w = [], []
-        for cutoff in CUTOFFS:
-            history, df, _ = oof_data[cutoff]
-            pred = w * df["pred_linear"].to_numpy() + (1.0 - w) * df["pred_boost"].to_numpy()
-            wapes_w.append(compute_wape(df["actual"].to_numpy(), pred))
-            ev = df[["id", "actual"]].assign(prediction=pred)
-            mases_w.append(float(compute_mase_per_sku(history, ev).median()))
-        grid_rows.append({
-            "w": float(w),
-            "mean_wape": float(np.mean(wapes_w)),
-            "mean_mase": float(np.mean(mases_w)),
-        })
-
-    grid_df = pd.DataFrame(grid_rows)
-    best_row = grid_df.loc[grid_df["mean_wape"].idxmin()]
-    best_w = float(best_row["w"])
-    print("\n--- Шаг 3. Подбор веса ансамбля w (0.00..1.00) ---")
-    print(
-        f"Лучший вес: w = {best_w:.2f} -> "
-        f"mean_WAPE = {best_row['mean_wape']:.4f}, mean_MASE = {best_row['mean_mase']:.4f}"
-    )
-
-    # Шаг 4: проверка устойчивости веса через отложенный сезон (LOCO)
-    loco_wapes, loco_weights = [], []
-    for test_cutoff in CUTOFFS:
-        train_cutoffs = [c for c in CUTOFFS if c != test_cutoff]
-        best_w_train, best_score_train = None, 1e9
-        for w in weights_grid:
-            scores = []
-            for c in train_cutoffs:
-                _, df, _ = oof_data[c]
-                pred = w * df["pred_linear"].to_numpy() + (1.0 - w) * df["pred_boost"].to_numpy()
-                scores.append(compute_wape(df["actual"].to_numpy(), pred))
-            if np.mean(scores) < best_score_train:
-                best_score_train = float(np.mean(scores))
-                best_w_train = float(w)
-        _, df_test, _ = oof_data[test_cutoff]
-        pred_test = best_w_train * df_test["pred_linear"].to_numpy() + (1.0 - best_w_train) * df_test["pred_boost"].to_numpy()
-        loco_wapes.append(compute_wape(df_test["actual"].to_numpy(), pred_test))
-        loco_weights.append(best_w_train)
-
-    print("\n--- Шаг 4. Проверка устойчивости (LOCO) и итоговая сводка ---")
-    print(f"LOCO веса: {loco_weights} | средний LOCO WAPE: {np.mean(loco_wapes):.4f}")
-
-    final_rows = []
-    for cutoff in CUTOFFS:
-        history, df, period_label = oof_data[cutoff]
-        actual = df["actual"].to_numpy()
-        p_lin = df["pred_linear"].to_numpy()
-        p_bst = df["pred_boost"].to_numpy()
-        p_ens = best_w * p_lin + (1.0 - best_w) * p_bst
-
-        variants = [
-            ("HuberRegressor (соло)", p_lin),
-            ("HistGradientBoosting (соло)", p_bst),
-            (f"Ансамбль (w={best_w:.2f})", p_ens),
-        ]
-        for name, pred in variants:
-            wape = compute_wape(actual, pred)
-            ev = df[["id", "actual"]].assign(prediction=pred)
-            mase = compute_mase_per_sku(history, ev)
-            final_rows.append({
-                "Модель": name,
-                "Период": period_label,
-                "WAPE": float(wape),
-                "Медиана MASE": float(mase.median()),
-                "Доля MASE < 1": float((mase < 1).mean()),
-            })
-
-    final_by_period = pd.DataFrame(final_rows)
-    final_summary = (
-        final_by_period
-        .groupby("Модель", sort=False)[["WAPE", "Медиана MASE", "Доля MASE < 1"]]
-        .mean()
-    )
-    final_summary["WAPE"] = final_summary["WAPE"].round(4)
-    final_summary["Медиана MASE"] = final_summary["Медиана MASE"].round(4)
-    final_summary["Доля MASE < 1"] = final_summary["Доля MASE < 1"].map(lambda x: f"{x:.1%}")
-    print("\nИтоговая сводка (среднее по 4 сезонам):")
-    print(final_summary.to_string())
-
-    return best_w
-
-
-# === 5. Генерация итогового submission.csv на всей истории до 2021-11 ===
+# === 3. Генерация итогового submission.csv на всей истории до 2021-11 ===
 
 
 def main() -> None:
     train = pd.read_csv(DATA_DIR / "train.csv")
     sample_sub = pd.read_csv(DATA_DIR / "sample_submission.csv")
-
-    print("Запуск 4-сезонной кросс-валидации и LOCO-проверки...")
-    best_w = run_cv_and_loco(train)
 
     p_lin = predict_linear(train, TARGET_MONTHS)
     p_bst = predict_boosting(train, TARGET_MONTHS)
@@ -390,7 +250,7 @@ def main() -> None:
         raise ValueError("Обнаружены пропуски после объединения предсказаний с sample_submission.")
 
     merged["prediction"] = np.clip(
-        best_w * merged["pred_linear"] + (1.0 - best_w) * merged["pred_boost"],
+        BEST_W * merged["pred_linear"] + (1.0 - BEST_W) * merged["pred_boost"],
         a_min=0.0,
         a_max=None,
     )
