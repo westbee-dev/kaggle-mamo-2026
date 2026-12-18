@@ -39,24 +39,6 @@ if errorlevel 1 (
     exit /b 1
 )
 
-where jupyter >nul 2>&1
-if errorlevel 1 (
-    "venv\Scripts\python.exe" -c "import notebook" >nul 2>&1
-    if errorlevel 1 (
-        echo Jupyter not found. Installing notebook...
-        "venv\Scripts\python.exe" -m pip install notebook
-        if errorlevel 1 (
-            echo [ERROR] Failed to install notebook.
-            pause
-            exit /b 1
-        )
-    ) else (
-        echo Jupyter is already installed, skipping.
-    )
-) else (
-    echo Jupyter is already installed, skipping.
-)
-
 :run_script
 echo Running make_submission.py...
 "venv\Scripts\python.exe" make_submission.py
