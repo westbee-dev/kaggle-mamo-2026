@@ -23,14 +23,14 @@ kaggle-mamo-2026/
 ```
 
 ### 3. Установка зависимостей
-**Windows (PowerShell):**
-```powershell
+**Git Bash (Windows):**
+```bash
 python -m venv venv
-.\venv\Scripts\Activate.ps1
+source venv/Scripts/activate
 pip install -r requirements.txt
 ```
 
-**macOS / Linux:**
+**Bash (macOS / Linux):**
 ```bash
 python3 -m venv venv
 source venv/bin/activate
