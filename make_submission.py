@@ -217,7 +217,10 @@ def predict_boosting(history: pd.DataFrame, target_months: list[str]) -> pd.Data
     # Усредняем предсказания 5 разных конфигураций бустинга с loss='absolute_error'
     preds = []
     for cfg in HGB_CONFIGS:
-        model = MultiOutputRegressor(HistGradientBoostingRegressor(loss="absolute_error", **cfg))
+        model = MultiOutputRegressor(
+            HistGradientBoostingRegressor(loss="absolute_error", **cfg),
+            n_jobs=-1,
+        )
         model.fit(X_train_pool, y_train_pool)
         preds.append(np.clip(model.predict(X_val_pool), a_min=0.0, a_max=None))
     y_pred = np.mean(preds, axis=0)
