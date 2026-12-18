@@ -6,6 +6,9 @@
 
 ## Запуск генерации сабмита
 
+**Требования:** стандартный Python 3.9–3.13 (с [python.org](https://www.python.org/downloads/)).  
+> На Windows используйте обычный **Git Bash** (или CMD). Не запускайте из-под MSYS2 / `UCRT64` — его встроенный Python не поддерживает готовые `.whl`-пакеты PyPI и пытается компилировать `pandas` из исходников.
+
 ### 1. Клонирование репозитория
 ```bash
 git clone git@github.com:westbee-dev/kaggle-mamo-2026.git
